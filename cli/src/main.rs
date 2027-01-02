@@ -2713,6 +2713,13 @@ fn observe_index(commands: &[Vec<String>], flags: &Flags) -> Option<usize> {
     (!later_snapshot).then_some(last)
 }
 
+fn parse_batch_item(args: &[String], flags: &Flags) -> Result<serde_json::Value, ParseError> {
+    let mut cmd = commands::parse_batch_command(args, flags)?;
+    attach_input_mode(&mut cmd, flags);
+    absolutize_state_paths(&mut cmd);
+    Ok(cmd)
+}
+
 /// Runs a batch, optionally omitting command arrays without redacting errors or response data.
 fn run_batch(
     flags: &Flags,
@@ -2746,7 +2753,7 @@ fn run_batch(
             continue;
         }
 
-        let mut parsed = match commands::parse_batch_command(cmd_args, flags) {
+        let mut parsed = match parse_batch_item(cmd_args, flags) {
             Ok(mut c) => {
                 if flags.default_timeout.is_none() {
                     commands::inherit_wait_timeout(
@@ -2777,8 +2784,6 @@ fn run_batch(
                 continue;
             }
         };
-        attach_input_mode(&mut parsed, flags);
-        absolutize_state_paths(&mut parsed);
         if parsed.get("action").and_then(|v| v.as_str()) == Some("close") {
             tls::clear_session(&flags.session);
         } else {
@@ -4690,6 +4695,20 @@ mod tests {
             // A bare `click` reports its own error instead of claiming the slot,
             // and an invalid `snapshot` does not suppress the observation.
             assert_eq!(observe_index(&argv, &flags), Some(0), "{item}");
+        }
+    }
+
+    #[test]
+    fn batch_items_resolve_state_paths_against_the_callers_directory() {
+        let flags = parse_flags(&[]);
+        let absolute = std::env::current_dir().unwrap().join("auth.json");
+        let absolute = absolute.to_str().unwrap();
+        for verb in ["save", "load", "show"] {
+            for path in ["auth.json", absolute] {
+                let item = ["state", verb, path].map(String::from);
+                let cmd = parse_batch_item(&item, &flags).unwrap();
+                assert_eq!(cmd["path"], absolute, "state {verb} {path}");
+            }
         }
     }
 
